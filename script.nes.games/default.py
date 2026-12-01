@@ -7,6 +7,7 @@ import sys
 import xbmc
 import xbmcgui
 import xbmcaddon
+import xbmcvfs
 
 ADDON = xbmcaddon.Addon()
 ADDON_NAME = 'Jocuri NES'
@@ -88,13 +89,46 @@ def auto_emulator(path):
     return 'nestopia' if out in ('216', '212') else 'mednafen'
 
 
+def profile_dir():
+    """Return the addon profile folder as a real filesystem path.
+
+    Kodi hands out a special:// URL here,
+    e.g. "special:/profile/addon_data/script.nes.games/". os.path.join does not
+    understand it, so the result is *relative* and the file lands next to
+    Kodi's working directory instead of in userdata. On the test machine that
+    silently created /etc/sv/kodi/special:/profile/addon_data/... because the
+    kodi runit service starts Kodi from /etc/sv/kodi.
+
+    xbmcvfs.translatePath is the supported way to resolve it. Anything still
+    not absolute is rejected, so a future Kodi change degrades to "choices are
+    not remembered" instead of scattering files around the filesystem.
+    """
+    raw = ADDON.getAddonInfo('profile')
+    try:
+        path = xbmcvfs.translatePath(raw)
+    except Exception as exc:
+        log('could not translate profile path %r: %s' % (raw, exc))
+        path = raw
+    if not os.path.isabs(path):
+        log('profile path is not absolute (%r -> %r); '
+            'per-game choices disabled' % (raw, path))
+        return ''
+    return path
+
+
 def choice_file():
-    return os.path.join(ADDON.getAddonInfo('profile'), 'emulators.json')
+    base = profile_dir()
+    if not base:
+        return ''
+    return os.path.join(base, 'emulators.json')
 
 
 def load_choices():
+    target = choice_file()
+    if not target:
+        return {}
     try:
-        with open(choice_file(), 'r') as handle:
+        with open(target, 'r') as handle:
             data = json.load(handle)
         return data if isinstance(data, dict) else {}
     except Exception:
@@ -103,6 +137,9 @@ def load_choices():
 
 def save_choice(path, emulator):
     """Remember the pick per ROM. 'auto' is the default, so it is not stored."""
+    target = choice_file()
+    if not target:
+        return
     choices = load_choices()
     if emulator == 'auto':
         if path not in choices:
@@ -113,7 +150,6 @@ def save_choice(path, emulator):
             return
         choices[path] = emulator
     try:
-        target = choice_file()
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, 'w') as handle:
             json.dump(choices, handle, indent=1, sort_keys=True)

@@ -61,6 +61,28 @@ iNES mapper 212 is not supported!
 `nes-mapper` opens the archive and reads the real iNES header inside. It prints
 `-1` when there is no readable iNES image.
 
+## Why the profile path goes through `xbmcvfs`
+
+The first version built the state file like this:
+
+```python
+os.path.join(ADDON.getAddonInfo('profile'), 'emulators.json')
+```
+
+Kodi returns `special://profile/addon_data/script.nes.games/` here, which
+`os.path.join` does not understand: the result stays **relative**, so the file
+lands next to Kodi's working directory. On the test machine the runit service
+starts Kodi from `/etc/sv/kodi`, so the choices were silently written to
+
+```
+/etc/sv/kodi/special:/profile/addon_data/script.nes.games/emulators.json
+```
+
+Nothing failed and nothing was logged — the picks just never came back.
+`profile_dir()` now calls `xbmcvfs.translatePath()` and rejects any result that
+is not an absolute path, so a future Kodi change degrades to "choices are not
+remembered" instead of scattering files across the filesystem.
+
 ## Requirements
 
 On the Kodi machine:
@@ -181,13 +203,12 @@ your setup.
 | mapper detection | all seven test ROMs read correctly, including two zipped ones |
 | `--emulator=` override | each of `auto`, `mednafen`, `nestopia` starts the expected binary |
 | invalid arguments | unknown emulator or missing ROM → exit 2 with a message |
-| per-game memory | save, load, and removal on `auto`, persisted as JSON |
+| per-game dialog | used to launch both emulators from the Kodi UI, e.g. `launching (nestopia)` then `launching (mednafen)` for the same game |
+| profile path | in a running Kodi 21.2: `special://profile/addon_data/script.nes.games/` → `/root/.kodi/userdata/addon_data/script.nes.games/` |
+| per-game memory | choices survive a Kodi restart and are read back from the JSON file |
 
 ## Known limitations
 
-* **The per-game dialog has not been clicked through inside a real Kodi
-  session.** The storage logic was exercised with stubbed `xbmc*` modules; the
-  first real run in Kodi is the remaining test.
 * nestopia cannot fill 16:9 without stretching. `v_aspect` only offers Auto,
   1:1, 4:3 and 5:4. Filling the screen would distort a 4:3 image by ~33 %.
 * nestopia's own fullscreen mode renders a **white screen** here, because Mesa
@@ -197,6 +218,10 @@ your setup.
 * Only NES mappers that the two emulators support can be played. `nes-mapper`
   reports the number but does not translate one mapper into another.
 * The addon assumes a single X display at `:0` and a single ALSA device.
+* Restarting the `kodi` runit service is **not** a clean way to reload the
+  addon: `startx` ignores TERM and the service can end up stuck in `got TERM`.
+  `default.py` is re-read on every run, so restarting Kodi is only needed after
+  changing `addon.xml`.
 
 ## Licence
 
