@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Kodi runtime leftovers
+*.log
+*.bak
+*.bak.*
+
+# Per-game emulator choices are user state, never committed
+emulators.json
+
+# Local ROMs must never end up in the repository
+*.nes
+*.fds
+*.unf
+*.unif
+*.zip
+
+# Editor / OS noise
+*~
+.DS_Store
+.idea/
+.vscode/

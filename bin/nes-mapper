@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Print the iNES mapper number for a NES ROM, looking inside .zip archives.
+
+The old nes-launch computed the mapper with `od` on the raw file, so any
+zipped ROM was read as if the ZIP magic ("PK\003\004") were an iNES header and
+always came out as mapper 0. 999-in-1 (mapper 212) was therefore sent to
+mednafen, which refuses it with "iNES mapper 212 is not supported!" and exits
+255.
+
+Prints -1 when the file holds no readable iNES image.
+"""
+import sys
+import zipfile
+
+ROM_EXT = (".nes", ".fds", ".unf", ".unif")
+INES_MAGIC = bytes([78, 69, 83, 26])  # "NES" + 0x1A
+
+
+def mapper_from(data):
+    if len(data) < 16 or data[0:4] != INES_MAGIC:
+        return -1
+    return (data[6] >> 4) | (data[7] & 0xF0)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(-1)
+        return
+    path = sys.argv[1]
+    try:
+        if path.lower().endswith(".zip"):
+            with zipfile.ZipFile(path) as archive:
+                for name in archive.namelist():
+                    if name.lower().endswith(ROM_EXT):
+                        print(mapper_from(archive.read(name)[0:16]))
+                        return
+            print(-1)
+            return
+        with open(path, "rb") as handle:
+            print(mapper_from(handle.read(16)))
+    except Exception:
+        print(-1)
+
+
+main()

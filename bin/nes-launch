@@ -1,0 +1,110 @@
+#!/bin/sh
+# NES launcher for the Kodi kiosk.
+#
+#   nes-launch [--emulator=auto|mednafen|nestopia] ROM
+#
+# auto (the default): mappers 216 (Magic Jewelry II) and 212 (999-in-1) go to
+# nestopia, because mednafen refuses them outright with
+# "iNES mapper <n> is not supported!"; everything else goes to mednafen.
+#
+# mednafen is configured for opengl, 16:9 fullscreen, ALSA sound and quits on
+# Esc by itself, so it needs no help here.
+#
+# nestopia needs help: it opens at 878x696 with a GTK menu bar, and this kiosk
+# has no window manager, so it neither fills the screen nor asks for the X
+# input focus -- without the code below the keys keep going to Kodi.
+
+EMU=auto
+ROM=''
+for arg in "$@"; do
+  case $arg in
+    --emulator=*) EMU=${arg#--emulator=} ;;
+    --) ;;
+    -*) ;;                      # ignore stray mednafen options
+    *) ROM=$arg ;;
+  esac
+done
+
+if [ -z "$ROM" ]; then
+  echo 'nes-launch: no ROM given' >&2
+  exit 2
+fi
+if [ ! -f "$ROM" ]; then
+  echo "nes-launch: no such ROM: $ROM" >&2
+  exit 2
+fi
+
+if [ "$EMU" = auto ]; then
+  case $(/usr/local/bin/nes-mapper "$ROM") in
+    216|212) EMU=nestopia ;;
+    *)       EMU=mednafen ;;
+  esac
+fi
+
+if [ -z "$DISPLAY" ]; then
+  export DISPLAY=:0
+fi
+if [ -z "$XAUTHORITY" ]; then
+  if [ -r /root/.Xauthority ]; then
+    XAUTHORITY=/root/.Xauthority
+  else
+    XAUTHORITY=$(ls -t /tmp/serverauth.* 2>/dev/null | head -1)
+  fi
+  export XAUTHORITY
+fi
+
+case $EMU in
+mednafen)
+  exec /usr/bin/mednafen -sound.device plughw:0,0 "$ROM"
+  ;;
+nestopia)
+  # nestopia shows a permanent arrow cursor over the game, unlike mednafen
+  # which hides it by itself in fullscreen
+  if command -v /usr/bin/unclutter >/dev/null 2>&1; then
+    /usr/bin/unclutter --start-hidden --timeout 500 &
+    up=$!
+  fi
+  /usr/bin/nestopia "$ROM" &
+  np=$!
+  i=0
+  w=""
+  while [ $i -lt 20 ]; do
+    sleep 1
+    w=$(xdotool search --class Nestopia 2>/dev/null | head -1)
+    [ -n "$w" ] && break
+    i=$((i + 1))
+  done
+  if [ -n "$w" ]; then
+    # nestopia creates its window before its video surface is ready.
+    # Resizing earlier freezes the picture: the emulation keeps running
+    # underneath but the window stops updating, which looks like a crash.
+    sleep 10
+    geo=$(xdotool getdisplaygeometry 2>/dev/null)
+    sw=${geo% *}
+    sh=${geo#* }
+    if [ -n "$sw" ] && [ -n "$sh" ]; then
+      win_h=$((sh + 24))
+      xdotool windowsize "$w" "$sw" $win_h 2>/dev/null
+      sleep 2
+      xdotool windowmove "$w" 0 -24 2>/dev/null
+      sleep 1
+      # nestopia does not request the X input focus and this kiosk has no
+      # window manager, so without this the keys keep going to Kodi
+      xdotool windowraise "$w" 2>/dev/null
+      xdotool windowfocus "$w" 2>/dev/null
+    fi
+  fi
+  wait $np
+  rc=$?
+
+  # give the pointer back to Kodi once the game is gone
+  if [ -n "$up" ]; then
+    kill $up 2>/dev/null
+  fi
+  exit $rc
+  ;;
+*)
+  echo "nes-launch: unknown emulator: $EMU" >&2
+  exit 2
+  ;;
+esac
